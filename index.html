@@ -1,0 +1,394 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>wardmap</title>
+<link rel="stylesheet" href="/vendor/maplibre-gl.css">
+<style>
+:root{--bg:#fafaf8;--panel:#fff;--text:#1f1f1c;--muted:#6b6a63;--line:#dcdad2;--grid:#ebe9e2;
+--good:#0F6E56;--fair:#854F0B;--far:#534AB7;--seen:#8a8982;--station:#185FA5;--sel:#C0392B}
+@media (prefers-color-scheme:dark){:root{--bg:#1b1b19;--panel:#262624;--text:#ecebe6;--muted:#a3a299;--line:#3a3a36;--grid:#2c2c29;
+--good:#3fc79c;--fair:#EF9F27;--far:#9d97ee;--seen:#77766f;--station:#85B7EB;--sel:#F09595}}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.45 system-ui,sans-serif;background:var(--bg);color:var(--text);height:100vh;display:grid;grid-template-columns:360px 1fr}
+aside{background:var(--panel);border-right:1px solid var(--line);overflow-y:auto;padding:14px 16px;display:flex;flex-direction:column;gap:14px}
+h1{font-size:18px;margin:0;font-weight:600}h2{font-size:12px;margin:0 0 6px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
+.sub{color:var(--muted);font-size:12px}#count{text-transform:none;letter-spacing:0;font-weight:400}
+#drop{border:1.5px dashed var(--line);border-radius:8px;padding:14px;text-align:center;color:var(--muted);cursor:pointer}
+#drop.over{border-color:var(--station);color:var(--text)}
+button,select,input{font:inherit;color:inherit}
+button{background:transparent;border:1px solid var(--line);border-radius:6px;padding:3px 9px;cursor:pointer}
+button:hover{border-color:var(--muted)}
+input[type=text],input[type=number],select{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:3px 7px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.runs div,.devs div.d{display:flex;gap:8px;align-items:center;padding:4px 0;border-bottom:1px solid var(--line)}
+.runs .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.devs div.d{cursor:pointer;align-items:flex-start}
+.devs div.d:hover,.devs div.d.sel{background:var(--bg)}
+.devs .t{flex:1;min-width:0}.devs .t b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.devs .t span{color:var(--muted);font-size:12px}
+.badge{font-size:11px;border-radius:10px;padding:1px 8px;border:1px solid currentColor;white-space:nowrap}
+.good{color:var(--good)}.fair{color:var(--fair)}.far{color:var(--far)}.seen{color:var(--seen)}
+#detail{font-size:12px;border:1px solid var(--line);border-radius:8px;padding:8px 10px;display:none;white-space:pre-line}
+#msg{font-size:12px;color:var(--muted);white-space:pre-line}
+main{position:relative;min-width:0;overflow:hidden}
+#basemap{position:absolute;inset:0;z-index:0;display:none}
+canvas{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:grab;z-index:1}canvas.drag{cursor:grabbing}
+#tip{position:absolute;pointer-events:none;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:4px 8px;font-size:12px;display:none;white-space:pre-line;z-index:3}
+#legend{position:absolute;right:12px;top:12px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:12px;line-height:1.7;z-index:2}
+#attrib{position:absolute;right:6px;bottom:4px;z-index:2;display:none;font-size:11px;background:rgba(255,255,255,.8);color:#333;padding:1px 6px;border-radius:4px}
+#attrib a{color:#333}
+#empty{position:absolute;inset:0;display:none;align-items:center;justify-content:center;color:var(--muted);text-align:center;pointer-events:none;z-index:2}
+.filters label{margin-right:10px;white-space:nowrap}
+@media (max-width:800px){body{grid-template-columns:1fr;grid-template-rows:55vh 1fr;height:auto}main{height:55vh;order:-1}}
+</style>
+</head>
+<body>
+<aside>
+  <div><h1>wardmap</h1><div class="sub">Local only. Nothing leaves this computer.</div></div>
+
+  <div>
+    <h2>Add station logs</h2>
+    <div id="drop">Drop wardriver .txt or .csv files here<br>or click to choose<input id="file" type="file" multiple hidden></div>
+    <div id="msg"></div>
+  </div>
+
+  <div>
+    <h2>Map</h2>
+    <label><input id="showmap" type="checkbox" disabled> Show offline map</label>
+    <div id="mapnote" class="sub"></div>
+  </div>
+
+  <div>
+    <h2>Stations</h2>
+    <div class="runs" id="runs"></div>
+  </div>
+
+  <div>
+    <h2>Estimate settings</h2>
+    <div class="row">
+      <label>Mode <select id="mode"><option value="station">one spot per file</option><option value="path">walking path</option></select></label>
+    </div>
+    <div class="row" style="margin-top:6px">
+      <label>Good at <input id="good" type="number" value="-75" step="1" style="width:64px"> dBm</label>
+      <label>Fair at <input id="fair" type="number" value="-82" step="1" style="width:64px"> dBm</label>
+    </div>
+    <div class="sub">Loudest reading (adjusted per radio type) decides how far to trust a spot. Tune these against a device you can find.</div>
+  </div>
+
+  <div>
+    <h2>Devices <span id="count" class="sub"></span></h2>
+    <div class="filters sub">
+      <label><input type="checkbox" data-c="good" checked> good</label>
+      <label><input type="checkbox" data-c="fair" checked> fair</label>
+      <label><input type="checkbox" data-c="far" checked> far</label>
+      <label><input type="checkbox" data-c="seen"> seen</label>
+    </div>
+    <div class="row" style="margin:6px 0">
+      <input id="q" type="text" placeholder="Search name or MAC" style="flex:1">
+      <select id="ty"><option value="">All</option><option value="WIFI">WiFi</option><option value="BLE">BLE</option></select>
+    </div>
+    <div id="detail"></div>
+    <div class="devs" id="devs"></div>
+    <div style="margin-top:8px"><a id="exp" href="#" download="wardmap_estimates.csv">Download estimates CSV</a></div>
+  </div>
+</aside>
+
+<main>
+  <div id="basemap"></div>
+  <canvas id="map"></canvas>
+  <div id="attrib"></div>
+  <div id="tip"></div>
+  <div id="legend">
+    <div><span class="good">&#9679;</span> good: near the dot, inside the circle</div>
+    <div><span class="fair">&#9675;</span> fair: rough (select it to see the area)</div>
+    <div><span class="far">&#9675;</span> far: roughly this direction (select it)</div>
+    <div><span class="seen">&middot;</span> seen at fewer than 3 stations</div>
+    <div><span class="good">&#9670;</span> Bluetooth &nbsp; <span style="color:var(--station)">&#9632;</span> station</div>
+    <button id="fit" style="margin-top:4px">Fit view</button>
+  </div>
+  <div id="empty">Add two or three station logs from the left<br>to see devices appear on the grid.</div>
+</main>
+
+<script>
+const $ = s => document.querySelector(s);
+const cv = $('#map'), ctx = cv.getContext('2d');
+let S = null, sel = null, hover = null;
+const view = {cx: 0, cy: 0, s: 4};
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
+const qs = () => new URLSearchParams({mode: $('#mode').value, good: $('#good').value, fair: $('#fair').value});
+const label = d => d.ssid || (d.type === 'BLE' ? 'Bluetooth device' : 'Hidden network');
+
+async function load(fit) {
+  const r = await fetch('/api/state?' + qs());
+  S = await r.json();
+  $('#exp').href = '/api/estimates.csv?' + qs();
+  renderRuns(); renderDevs();
+  if (fit) fitView();
+  draw();
+}
+
+function renderRuns() {
+  const box = $('#runs'); box.replaceChildren();
+  if (!S.runs.length) { box.appendChild(el('div', 'No stations yet.', 'sub')); return; }
+  S.runs.forEach((r, i) => {
+    const row = el('div');
+    const cb = el('input'); cb.type = 'checkbox'; cb.checked = r.enabled;
+    cb.onchange = async () => { await fetch('/api/run/' + r.id + '/toggle', {method: 'POST'}); load(false); };
+    const nm = el('span', 'S' + (i + 1) + '  ' + r.name, 'nm'); nm.title = r.name + ' (' + r.rows + ' rows, spread ' + r.spread_m + ' m)';
+    const sp = el('span', r.rows + ' rows', 'sub');
+    const del = el('button', 'Remove');
+    del.onclick = async () => { if (confirm('Remove ' + r.name + '?')) { await fetch('/api/run/' + r.id + '/delete', {method: 'POST'}); sel = null; load(false); } };
+    row.append(cb, nm, sp);
+    if (r.spread_m > 12) {
+      const mv = el('span', 'moving', 'badge fair');
+      mv.title = 'This file covers a wide area, so it looks like a walk or drive, not one spot. In "one spot per file" mode it counts as a single point at its middle, which skews the estimates. Untick it, or record it as short stops.';
+      row.append(mv);
+    }
+    row.append(del); box.appendChild(row);
+  });
+}
+
+function visible() {
+  const on = new Set([...document.querySelectorAll('.filters input:checked')].map(i => i.dataset.c));
+  const q = $('#q').value.trim().toLowerCase(), ty = $('#ty').value;
+  return S.devices.filter(d => on.has(d.cls) && (!ty || d.type === ty) &&
+    (!q || d.mac.toLowerCase().includes(q) || d.ssid.toLowerCase().includes(q)));
+}
+
+function renderDevs() {
+  const list = visible(), box = $('#devs'); box.replaceChildren();
+  $('#count').textContent = '(' + list.length + ' of ' + S.devices.length + ')';
+  list.slice(0, 300).forEach(d => {
+    const row = el('div', null, 'd' + (sel === d.mac + d.type ? ' sel' : ''));
+    const t = el('div', null, 't');
+    t.append(el('b', label(d)), el('span', d.mac + ' · ' + d.band + ' · ' + d.peak + ' dBm · ' + d.k + ' stn'));
+    row.append(t, el('span', d.cls, 'badge ' + d.cls));
+    row.onclick = () => { select(d, true); };
+    box.appendChild(row);
+  });
+  if (list.length > 300) box.appendChild(el('div', 'Showing the first 300. Use search to narrow.', 'sub'));
+  $('#empty').style.display = S.runs.length ? 'none' : 'flex';
+}
+
+function select(d, center) {
+  sel = d ? d.mac + d.type : null;
+  const box = $('#detail');
+  if (!d) { box.style.display = 'none'; renderDevs(); draw(); return; }
+  const say = {good: 'Probably within about ' + d.r + ' m of the dot.', fair: 'Rough: within about ' + d.r + ' m of the dot, which can be wider than your whole station area.',
+    far: 'Too faint for a spot. Look in the highlighted direction.', seen: 'Heard at fewer than 3 stations, so shown at its loudest station.'}[d.cls];
+  box.textContent = label(d) + '\n' + d.mac + ' · ' + (d.type === 'BLE' ? 'Bluetooth' : 'WiFi ' + d.band + ' GHz') + '\n' +
+    d.lat + ', ' + d.lon + '\n' + 'Loudest ' + d.peak + ' dBm at ' + d.k + ' station(s)\n' + say;
+  box.style.display = 'block';
+  if (center) { view.cx = d.x; view.cy = d.y; }
+  renderDevs(); draw();
+}
+
+// ---------- map drawing
+function size() {
+  const dpr = window.devicePixelRatio || 1, r = cv.getBoundingClientRect();
+  if (cv.width !== Math.round(r.width * dpr) || cv.height !== Math.round(r.height * dpr)) { cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr); }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return [r.width, r.height];
+}
+const toScr = (x, y, W, H) => [W / 2 + (x - view.cx) * view.s, H / 2 - (y - view.cy) * view.s];
+
+function fitView() {
+  const pts = [];
+  (S.runs || []).filter(r => r.enabled).forEach(r => pts.push([r.x, r.y]));
+  (S.devices || []).filter(d => d.cls === 'good' || d.cls === 'fair').forEach(d => pts.push([d.x, d.y]));
+  const r = cv.getBoundingClientRect();
+  if (!pts.length) { view.cx = view.cy = 0; view.s = 4; return; }
+  const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  view.cx = (x0 + x1) / 2; view.cy = (y0 + y1) / 2;
+  view.s = Math.min(Math.min(r.width / Math.max(x1 - x0, 20), r.height / Math.max(y1 - y0, 20)) * 0.7, MAX_SCALE);
+}
+
+// ---------- offline map (optional): a Protomaps .pmtiles file drawn with MapLibre
+const M_PER_DEG = 111320, MAX_SCALE = 60;  // 60 px per meter is as deep as the map can zoom
+let mapInfo = null, mapOn = false, mapObj = null;
+const loadScript = src => new Promise((ok, bad) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => bad(new Error('could not load ' + src)); document.head.appendChild(s); });
+
+async function buildMap() {
+  const mod = await import('/vendor/maplibre-gl.mjs');
+  const ml = mod.default || mod;
+  await loadScript('/vendor/pmtiles.js');
+  await loadScript('/vendor/basemaps.js');
+  const proto = new pmtiles.Protocol();
+  ml.addProtocol('pmtiles', proto.tile);
+  const dark = window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches;
+  // No label layers: labels need font files, which would mean more things to ship offline.
+  const layers = basemaps.layers('protomaps', basemaps.namedFlavor(dark ? 'dark' : 'light')).filter(l => l.type !== 'symbol');
+  mapObj = new ml.Map({
+    container: 'basemap', interactive: false, attributionControl: false, fadeDuration: 0, renderWorldCopies: false,
+    style: {version: 8, sources: {protomaps: {type: 'vector', url: 'pmtiles://' + location.origin + '/map.pmtiles'}}, layers},
+    center: [0, 0], zoom: 1
+  });
+  mapObj.on('error', e => { const m = e && e.error && e.error.message; if (m) $('#mapnote').textContent = 'Map problem: ' + m; });
+  mapObj.on('render', () => { if (mapOn) $('#basemap').dataset.rendered = '1'; });
+  await Promise.race([new Promise(ok => mapObj.once('load', ok)), new Promise(ok => setTimeout(ok, 8000))]);
+}
+
+function syncMap() {
+  if (!mapOn || !mapObj || !S || !S.origin) return;
+  const lat0 = S.origin.lat, kx = M_PER_DEG * Math.cos(lat0 * Math.PI / 180);
+  const lon = S.origin.lon + view.cx / kx, lat = lat0 + view.cy / M_PER_DEG;
+  // MapLibre world is 512 px * 2^zoom wide, so meters per pixel = 78271.517 * cos(lat) / 2^zoom
+  const zoom = Math.log2(view.s * 78271.51696 * Math.cos(lat * Math.PI / 180));
+  mapObj.jumpTo({center: [lon, lat], zoom: Math.min(Math.max(zoom, 0), 22), bearing: 0, pitch: 0});
+}
+
+async function setMap(on) {
+  try { localStorage.setItem('wardmap.showmap', on ? '1' : '0'); } catch (e) {}
+  const base = $('#basemap'), attr = $('#attrib');
+  if (!on) { mapOn = false; base.style.display = 'none'; attr.style.display = 'none'; draw(); return; }
+  try {
+    base.style.display = 'block';
+    if (!mapObj) await buildMap();
+    mapOn = true;
+    attr.replaceChildren();
+    const a = el('a', mapInfo.attribution); a.href = 'https://www.openstreetmap.org/copyright'; a.target = '_blank'; a.rel = 'noopener';
+    attr.appendChild(a); attr.style.display = 'block';
+    mapObj.resize(); draw();
+  } catch (err) {
+    mapOn = false; base.style.display = 'none'; $('#showmap').checked = false;
+    $('#mapnote').textContent = 'Map failed to load: ' + err.message;
+  }
+}
+
+async function initMapInfo() {
+  try { mapInfo = await (await fetch('/api/map-info')).json(); } catch (e) { mapInfo = null; }
+  const cb = $('#showmap'), note = $('#mapnote');
+  if (mapInfo && mapInfo.pmtiles && mapInfo.libs) {
+    cb.disabled = false;
+    note.textContent = 'Map file found (' + (mapInfo.bytes / 1048576).toFixed(1) + ' MB). Read from this computer only.';
+    let want = false; try { want = localStorage.getItem('wardmap.showmap') === '1'; } catch (e) {}
+    if (want) { cb.checked = true; setMap(true); }
+  } else if (mapInfo && mapInfo.pmtiles) note.textContent = 'The vendor folder is missing next to wardmap.py, so the map cannot load.';
+  else note.textContent = 'No map yet. Put a map.pmtiles file next to wardmap.py (the README shows how to make one for your area), then reload.';
+}
+
+function drawGrid(W, H) {
+  const steps = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000];
+  const step = steps.find(s => s * view.s >= 60) || 5000;
+  const x0 = view.cx - W / 2 / view.s, x1 = view.cx + W / 2 / view.s, y0 = view.cy - H / 2 / view.s, y1 = view.cy + H / 2 / view.s;
+  ctx.lineWidth = 1; ctx.strokeStyle = css('--grid'); ctx.fillStyle = css('--muted'); ctx.font = '11px system-ui'; ctx.textAlign = 'left';
+  if (!mapOn) {  // the map has its own streets, so the grid lines only show without it
+    ctx.beginPath();
+    for (let x = Math.ceil(x0 / step) * step; x <= x1; x += step) { const [sx] = toScr(x, 0, W, H); ctx.moveTo(sx, 0); ctx.lineTo(sx, H); }
+    for (let y = Math.ceil(y0 / step) * step; y <= y1; y += step) { const [, sy] = toScr(0, y, W, H); ctx.moveTo(0, sy); ctx.lineTo(W, sy); }
+    ctx.stroke();
+  }
+  const bar = step * view.s, halo = (fn) => { if (mapOn) { ctx.save(); ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(255,255,255,.85)'; fn(); ctx.restore(); } };
+  halo(() => { ctx.beginPath(); ctx.moveTo(14, H - 18); ctx.lineTo(14 + bar, H - 18); ctx.stroke(); ctx.strokeText(step + ' m', 14, H - 24); });
+  ctx.strokeStyle = mapOn ? '#222' : css('--text'); ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(14, H - 18); ctx.lineTo(14 + bar, H - 18); ctx.stroke();
+  ctx.fillStyle = mapOn ? '#222' : css('--text'); ctx.fillText(step + ' m', 14, H - 24);
+  ctx.fillStyle = css('--muted'); ctx.fillText('N', W - 18, 18); ctx.beginPath(); ctx.moveTo(W - 14, 26); ctx.lineTo(W - 14, 40); ctx.strokeStyle = css('--muted'); ctx.lineWidth = 1; ctx.stroke();
+}
+
+function marker(sx, sy, ble, rad) {
+  ctx.beginPath();
+  if (ble) { ctx.moveTo(sx, sy - rad); ctx.lineTo(sx + rad, sy); ctx.lineTo(sx, sy + rad); ctx.lineTo(sx - rad, sy); ctx.closePath(); }
+  else ctx.arc(sx, sy, rad, 0, 7);
+}
+
+function draw() {
+  const [W, H] = size();
+  ctx.clearRect(0, 0, W, H);
+  if (!S) return;
+  syncMap();
+  drawGrid(W, H);
+  const list = visible();
+  const live = S.runs.filter(r => r.enabled);
+  const cen = live.length ? [live.reduce((a, r) => a + r.x, 0) / live.length, live.reduce((a, r) => a + r.y, 0) / live.length] : [0, 0];
+  // circles first so dots sit on top
+  list.forEach(d => {
+    const [sx, sy] = toScr(d.x, d.y, W, H), c = css('--' + d.cls), picked = sel === d.mac + d.type;
+    if (d.cls === 'good' || (d.cls === 'fair' && picked)) {
+      ctx.beginPath(); ctx.arc(sx, sy, d.r * view.s, 0, 7);
+      if (d.cls === 'good') { ctx.globalAlpha = picked ? 0.2 : 0.09; ctx.fillStyle = c; ctx.fill(); }
+      ctx.globalAlpha = picked ? 1 : 0.35; ctx.strokeStyle = c; ctx.lineWidth = 1; if (d.cls === 'fair') ctx.setLineDash([5, 4]); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1;
+    }
+    if (d.cls === 'far' && picked && d.bearing != null) {
+      const [cx, cy] = toScr(cen[0], cen[1], W, H), a = -d.bearing * Math.PI / 180, spread = 0.7, len = Math.max(W, H);
+      ctx.beginPath(); ctx.moveTo(cx, cy); ctx.arc(cx, cy, len, a - spread, a + spread); ctx.closePath();
+      ctx.globalAlpha = 0.12; ctx.fillStyle = c; ctx.fill(); ctx.globalAlpha = 0.5; ctx.strokeStyle = c; ctx.stroke(); ctx.globalAlpha = 1;
+    }
+  });
+  list.forEach(d => {
+    const [sx, sy] = toScr(d.x, d.y, W, H), c = css('--' + d.cls), picked = sel === d.mac + d.type, ble = d.type === 'BLE';
+    if (d.cls === 'seen') { ctx.fillStyle = c; ctx.globalAlpha = 0.7; marker(sx, sy, ble, 2.5); ctx.fill(); ctx.globalAlpha = 1; }
+    else if (d.cls === 'far') { ctx.strokeStyle = c; ctx.lineWidth = 1.5; ctx.globalAlpha = 0.8; marker(sx, sy, ble, 4); ctx.stroke(); ctx.globalAlpha = 1; }
+    else { ctx.fillStyle = c; marker(sx, sy, ble, picked ? 6 : 4.5); ctx.fill(); if (mapOn) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.stroke(); } if (d.cls === 'fair') { ctx.fillStyle = css('--panel'); marker(sx, sy, ble, 2); ctx.fill(); } }
+    if (picked) { ctx.strokeStyle = css('--sel'); ctx.lineWidth = 2; marker(sx, sy, ble, 9); ctx.stroke(); }
+  });
+  S.runs.forEach((r, i) => {
+    const [sx, sy] = toScr(r.x, r.y, W, H);
+    ctx.globalAlpha = r.enabled ? 1 : 0.35; ctx.fillStyle = css('--station'); ctx.fillRect(sx - 5, sy - 5, 10, 10);
+    ctx.font = '600 12px system-ui'; ctx.textAlign = 'left';
+    if (mapOn) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.strokeRect(sx - 5, sy - 5, 10, 10); ctx.save(); ctx.lineWidth = 3.5; ctx.strokeStyle = 'rgba(255,255,255,.9)'; ctx.strokeText('S' + (i + 1), sx + 8, sy + 4); ctx.restore(); }
+    ctx.fillText('S' + (i + 1), sx + 8, sy + 4); ctx.globalAlpha = 1;
+  });
+  if (sel) { const d = S.devices.find(x => x.mac + x.type === sel); if (d && list.includes(d)) { const [sx, sy] = toScr(d.x, d.y, W, H); ctx.fillStyle = css('--text'); ctx.font = '600 12px system-ui'; ctx.textAlign = 'left'; ctx.fillText(label(d), sx + 12, sy - 10); } }
+}
+
+function nearest(mx, my) {
+  const [W, H] = [cv.getBoundingClientRect().width, cv.getBoundingClientRect().height];
+  let best = null, bd = 100;
+  visible().forEach(d => { const [sx, sy] = toScr(d.x, d.y, W, H), dd = (sx - mx) ** 2 + (sy - my) ** 2; if (dd < bd) { bd = dd; best = d; } });
+  return best;
+}
+
+let drag = null, moved = false;
+cv.onmousedown = e => { drag = {x: e.clientX, y: e.clientY, cx: view.cx, cy: view.cy}; moved = false; cv.classList.add('drag'); };
+window.onmouseup = e => { if (drag && !moved) { const r = cv.getBoundingClientRect(); const d = nearest(e.clientX - r.left, e.clientY - r.top); select(d || null, false); } drag = null; cv.classList.remove('drag'); };
+window.onmousemove = e => {
+  const r = cv.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+  if (drag) { if (Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y) > 3) moved = true; view.cx = drag.cx - (e.clientX - drag.x) / view.s; view.cy = drag.cy + (e.clientY - drag.y) / view.s; draw(); return; }
+  if (mx < 0 || my < 0 || mx > r.width || my > r.height || !S) return;
+  const d = nearest(mx, my), tip = $('#tip');
+  if (d) { tip.textContent = label(d) + '\n' + d.mac + '\n' + d.cls + ' · ' + d.peak + ' dBm · ' + d.k + ' stn'; tip.style.display = 'block'; tip.style.left = Math.min(mx + 14, r.width - 190) + 'px'; tip.style.top = (my + 14) + 'px'; }
+  else tip.style.display = 'none';
+};
+cv.onwheel = e => {
+  e.preventDefault();
+  const r = cv.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+  const wx = view.cx + (mx - r.width / 2) / view.s, wy = view.cy - (my - r.height / 2) / view.s;
+  view.s = Math.min(Math.max(view.s * Math.exp(-e.deltaY * 0.0015), 0.05), MAX_SCALE);
+  view.cx = wx - (mx - r.width / 2) / view.s; view.cy = wy + (my - r.height / 2) / view.s; draw();
+};
+window.onresize = () => { if (mapObj && mapOn) mapObj.resize(); draw(); };
+
+// ---------- upload and controls
+async function upload(files) {
+  const out = [];
+  for (const f of files) {
+    try {
+      const r = await fetch('/api/upload?name=' + encodeURIComponent(f.name), {method: 'POST', body: await f.text()});
+      const j = await r.json();
+      out.push(f.name + ': ' + j.status + (j.rows ? ' (' + j.rows + ' rows' + (j.skipped ? ', ' + j.skipped + ' skipped' : '') + ')' : ''));
+    } catch (err) { out.push(f.name + ': failed'); }
+  }
+  $('#msg').textContent = out.join('\n');
+  await load(true);
+}
+const drop = $('#drop');
+drop.onclick = () => $('#file').click();
+$('#file').onchange = e => { upload([...e.target.files]); e.target.value = ''; };
+['dragenter', 'dragover'].forEach(n => drop.addEventListener(n, e => { e.preventDefault(); drop.classList.add('over'); }));
+['dragleave', 'drop'].forEach(n => drop.addEventListener(n, e => { e.preventDefault(); drop.classList.remove('over'); }));
+drop.addEventListener('drop', e => upload([...e.dataTransfer.files]));
+['mode', 'good', 'fair'].forEach(id => $('#' + id).onchange = () => load(false));
+document.querySelectorAll('.filters input').forEach(i => i.onchange = () => { renderDevs(); draw(); });
+$('#q').oninput = () => { renderDevs(); draw(); };
+$('#ty').onchange = () => { renderDevs(); draw(); };
+$('#fit').onclick = () => { fitView(); draw(); };
+$('#showmap').onchange = e => setMap(e.target.checked);
+load(true).then(initMapInfo);
+</script>
+</body>
+</html>

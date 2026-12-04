@@ -1,0 +1,18 @@
+# Your own wardriving data: logs and the database hold GPS positions
+# (likely your home) and the MACs/SSIDs of neighbors' devices. Keep them local.
+wardmap.db
+*.db
+wardrive_*.log
+*.log
+sample/
+sample.db
+truth.json
+
+# Big map file: rebuild it on each machine with `pmtiles extract` (see README)
+*.pmtiles
+
+# Python / editor
+.venv/
+__pycache__/
+*.pyc
+.vscode/

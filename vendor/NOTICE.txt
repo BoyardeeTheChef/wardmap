@@ -1,0 +1,21 @@
+Third-party code in this folder (all BSD-3-Clause), bundled so the map works
+with no internet connection:
+
+  maplibre-gl 6.21.0        maplibre-gl.mjs, maplibre-gl-worker.mjs,
+                            maplibre-gl-shared.mjs, maplibre-gl.css
+                            Copyright (c) MapLibre contributors
+                            https://maplibre.org/   (license: LICENSE-maplibre-gl.txt)
+
+  pmtiles 4.5.0             pmtiles.js
+                            Copyright (c) Protomaps / Brandon Liu
+                            https://github.com/protomaps/pmtiles
+
+  @protomaps/basemaps 5.7.2 basemaps.js  (map style definitions)
+                            Copyright (c) The Protomaps Authors
+                            https://github.com/protomaps/basemaps
+
+The BSD-3-Clause text in LICENSE-maplibre-gl.txt applies to all three, with the
+copyright holder named above.
+
+Map data in map.pmtiles (if you add one) is (c) OpenStreetMap contributors,
+licensed under the ODbL: https://www.openstreetmap.org/copyright
