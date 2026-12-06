@@ -123,12 +123,57 @@ box. `pmtiles show map.pmtiles` tells you what you ended up with.
 Map data is © OpenStreetMap contributors (ODbL). The credit is shown on the
 page; keep it if you share screenshots.
 
+### Street names, house numbers and style
+
+The map file already holds street names and house numbers. Tick **Street names
+and house numbers** to draw them. Street names show from about the 15th zoom
+level, house numbers only when you zoom in close (about 4 px per meter or more).
+Pick **Light**, **Grayscale** or **Dark** under Style. Dark is easy to lose
+devices in, so Light is the default.
+
+Label fonts (Noto Sans, OFL license) are in `vendor/fonts` and cover Latin
+letters, so names in other alphabets draw blank. Nothing is fetched online.
+
 ### Moving files
 
 If a log's GPS points spread over more than about 12 m, the station list marks
 it **moving**. A station is meant to be one spot, so a walk or a drive in one
 file puts the station at the middle of the route and weakens the estimates.
 Split those into one file per stop, or untick them.
+
+## Cleaning up the view
+
+The **Show on map** box has switches for stations, WiFi devices, Bluetooth and
+the accuracy circles, plus **Only the selected device**, which hides everything
+else so you can follow one thing. Your choices are remembered. (The checkbox next
+to each station in the Stations list is different: it leaves that file out of the
+position estimates entirely.)
+
+## Fixing a map that is off: Align to map
+
+GPS can be a few meters off, so a station you know was at the north-west corner
+of the house may land in the middle of it. With the map on, click **Align to
+map...**, click that station's blue square, then click where it really was.
+Then choose:
+
+- **Shift all stations**: for when the whole set is off by the same amount
+  (the usual GPS bias). Do this first, using the station you know best.
+- **Just this one**: for a single station that was off on its own. Devices are
+  re-estimated from the corrected spot.
+
+Corrections are saved with the database and are listed under the Stations. A
+Reset button puts everything back to the raw GPS positions. Your original log
+files are never changed. Estimated positions in the CSV export use the
+corrected stations.
+
+## Security type
+
+For WiFi, the detail panel shows the security type from the log. Networks with
+**no password** are tagged `open`, and WEP or old WPA-only networks are tagged
+`weak`; both get a dashed red ring on the map. Use the "Any security" filter
+(Open or weak) to list just those. The CSV export has Security and SecurityRisk
+columns. This only reads what the logger recorded. It is a quick check for your
+own devices, such as a hotspot with the password turned off, not an audit.
 
 ## Not done yet
 

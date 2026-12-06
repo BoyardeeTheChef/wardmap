@@ -23,7 +23,7 @@ import sys
 import threading
 from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import unquote, parse_qs, urlparse
 
 import numpy as np
 
@@ -50,7 +50,9 @@ CREATE TABLE IF NOT EXISTS runs(
   lat REAL,
   lon REAL,
   spread_m REAL,
-  enabled INTEGER DEFAULT 1
+  enabled INTEGER DEFAULT 1,
+  dx REAL DEFAULT 0,
+  dy REAL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS obs(
   run_id INTEGER REFERENCES runs(id) ON DELETE CASCADE,
@@ -149,6 +151,11 @@ def connect():
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA foreign_keys=ON")
     db.executescript(SCHEMA)
+    have = {r["name"] for r in db.execute("PRAGMA table_info(runs)")}
+    for col in ("dx", "dy"):  # databases made before map alignment existed
+        if col not in have:
+            db.execute(f"ALTER TABLE runs ADD COLUMN {col} REAL DEFAULT 0")
+    db.commit()
     return db
 
 
@@ -222,9 +229,33 @@ def estimate_device(pts, band, centre, good=GOOD_DBM, fair=FAIR_DBM):
             "bearing": math.degrees(math.atan2(d[1], d[0]))}
 
 
+_CRYPTO = {"WEP", "WPA", "WPA2", "WPA3", "RSN", "SAE", "PSK", "EAP", "ENT", "ENTERPRISE",
+           "WAPI", "OWE", "CCMP", "TKIP", "GCMP", "EAP192"}
+_MODERN = {"WPA2", "WPA3", "RSN", "SAE"}
+
+
+def classify_auth(auth, typ):
+    """Turn the logger's AuthMode text into (readable label, risk).
+
+    risk is "open" (no password), "weak" (WEP, or old WPA with nothing newer),
+    or None. Bluetooth entries and empty values give no verdict."""
+    if typ != "WIFI" or not auth:
+        return "", None
+    groups = re.findall(r"\[([^\]]*)\]", auth)
+    label = ", ".join(g.replace("_", " ") for g in groups if g) or auth
+    tokens = {t for t in re.split(r"[^A-Z0-9]+", auth.upper()) if t}
+    if "OPEN" in tokens or not (tokens & _CRYPTO):
+        return label, "open"
+    if "WEP" in tokens:
+        return label, "weak"
+    if "WPA" in tokens and not (tokens & _MODERN):
+        return label, "weak"
+    return label, None
+
+
 def compute_state(db, mode="station", good=GOOD_DBM, fair=FAIR_DBM):
     runs = db.execute(
-        "SELECT id, name, rows, lat, lon, spread_m, enabled FROM runs ORDER BY id"
+        "SELECT id, name, rows, lat, lon, spread_m, enabled, dx, dy FROM runs ORDER BY id"
     ).fetchall()
     enabled = [r for r in runs if r["enabled"]]
     if not runs:
@@ -237,26 +268,35 @@ def compute_state(db, mode="station", good=GOOD_DBM, fair=FAIR_DBM):
     def xy(lat, lon):
         return ((lon - olon) * kx, (lat - olat) * M_PER_DEG)
 
-    run_xy = {r["id"]: xy(r["lat"], r["lon"]) for r in runs}
+    # dx, dy are the map-alignment corrections (meters) you pinned; stations and
+    # everything estimated from them move together.
+    adj = {r["id"]: (r["dx"] or 0.0, r["dy"] or 0.0) for r in runs}
+    run_xy = {}
+    for r in runs:
+        x, y = xy(r["lat"], r["lon"])
+        run_xy[r["id"]] = (x + adj[r["id"]][0], y + adj[r["id"]][1])
     out_runs = [{"id": r["id"], "name": r["name"], "rows": r["rows"],
                  "enabled": bool(r["enabled"]), "spread_m": round(r["spread_m"], 1),
-                 "x": round(run_xy[r["id"]][0], 2), "y": round(run_xy[r["id"]][1], 2)}
+                 "x": round(run_xy[r["id"]][0], 2), "y": round(run_xy[r["id"]][1], 2),
+                 "adj_m": round(math.hypot(*adj[r["id"]]), 1)}
                 for r in runs]
     centre = np.mean([run_xy[r["id"]] for r in ref], axis=0)
     devices = {}
-    q = ("SELECT o.run_id, o.mac, o.ssid, o.type, o.band, o.rssi, o.lat, o.lon "
+    q = ("SELECT o.run_id, o.mac, o.ssid, o.auth, o.type, o.band, o.rssi, o.lat, o.lon "
          "FROM obs o JOIN runs r ON r.id = o.run_id WHERE r.enabled = 1")
     for row in db.execute(q):
         key = (row["mac"], row["type"])
-        d = devices.setdefault(key, {"ssids": Counter(), "band": row["band"],
+        d = devices.setdefault(key, {"ssids": Counter(), "auths": Counter(), "band": row["band"],
                                      "per_run": {}, "pts": []})
+        if row["auth"]:
+            d["auths"][row["auth"]] += 1
         if row["ssid"]:
             d["ssids"][row["ssid"]] += 1
         if mode == "station":
             d["per_run"].setdefault(row["run_id"], []).append(row["rssi"])
         else:
             x, y = xy(row["lat"], row["lon"])
-            d["pts"].append((x, y, row["rssi"]))
+            d["pts"].append((x + adj[row["run_id"]][0], y + adj[row["run_id"]][1], row["rssi"]))
     out = []
     for (mac, typ), d in devices.items():
         if mode == "station":
@@ -266,9 +306,12 @@ def compute_state(db, mode="station", good=GOOD_DBM, fair=FAIR_DBM):
         pts = d["pts"]
         strongest = max(pts, key=lambda p: p[2])
         est = estimate_device(pts, d["band"], centre, good, fair) if len(pts) >= 3 else None
+        auth_raw = d["auths"].most_common(1)[0][0] if d["auths"] else ""
+        auth_label, risk = classify_auth(auth_raw, typ)
         item = {"mac": mac, "ssid": d["ssids"].most_common(1)[0][0] if d["ssids"] else "",
                 "type": typ, "band": d["band"], "k": len(pts),
-                "peak": round(max(p[2] for p in pts), 1)}
+                "peak": round(max(p[2] for p in pts), 1),
+                "auth": auth_label, "risk": risk}
         if est:
             item.update({"x": round(est["x"], 2), "y": round(est["y"], 2),
                          "r": est["r"], "cls": est["cls"],
@@ -289,7 +332,7 @@ _cache = {}
 
 
 def cached_state(db, mode, good, fair):
-    sig = tuple((r["id"], r["enabled"]) for r in db.execute("SELECT id, enabled FROM runs"))
+    sig = tuple((r["id"], r["enabled"], r["dx"], r["dy"]) for r in db.execute("SELECT id, enabled, dx, dy FROM runs"))
     key = (sig, mode, good, fair)
     if key not in _cache:
         if len(_cache) > 4:
@@ -302,11 +345,12 @@ def estimates_csv(state):
     buf = io.StringIO()
     w = csv.writer(buf)
     w.writerow(["MAC", "SSID", "Type", "Band", "Samples", "PeakRSSI", "Lat", "Lon",
-                "RadiusM", "Class", "BearingDeg"])
+                "RadiusM", "Class", "BearingDeg", "Security", "SecurityRisk"])
     for d in state["devices"]:
         w.writerow([d["mac"], d["ssid"], d["type"], d["band"], d["k"], d["peak"],
                     d["lat"], d["lon"], d["r"] if d["r"] is not None else "",
-                    d["cls"], d["bearing"] if d["bearing"] is not None else ""])
+                    d["cls"], d["bearing"] if d["bearing"] is not None else "",
+                    d["auth"], d["risk"] or ""])
     return buf.getvalue()
 
 
@@ -417,6 +461,19 @@ class Handler(BaseHTTPRequestHandler):
                                     "bytes": os.path.getsize(MAP_PATH) if have else 0})
         if u.path == "/map.pmtiles":
             return self._send_map()
+        if u.path.startswith("/fonts/"):
+            # Map label glyphs. A range we did not ship gets an empty (valid) file:
+            # those characters just draw blank, with no error.
+            m = re.fullmatch(r"/fonts/([A-Za-z0-9 _,-]+)/(\d+-\d+)\.pbf", unquote(u.path))
+            if not m:
+                return self._send(404, {"error": "not found"})
+            stack = m.group(1).split(",")[0].strip()
+            path = os.path.join(VENDOR_DIR, "fonts", stack, m.group(2) + ".pbf")
+            body = b""
+            if os.path.isfile(path):
+                with open(path, "rb") as f:
+                    body = f.read()
+            return self._send(200, body, "application/x-protobuf", cache="max-age=3600")
         if u.path.startswith("/vendor/"):
             name = u.path[len("/vendor/"):]
             path = os.path.join(VENDOR_DIR, name)
@@ -454,12 +511,24 @@ class Handler(BaseHTTPRequestHandler):
                     res = import_text(db, name, body.decode("utf-8", "replace"))
                     return self._send(200, res)
                 parts = u.path.strip("/").split("/")
+                if parts == ["api", "adjust", "reset"]:
+                    db.execute("UPDATE runs SET dx = 0, dy = 0")
+                    db.commit()
+                    return self._send(200, {"ok": True})
                 if len(parts) == 4 and parts[:2] == ["api", "run"] and parts[2].isdigit():
                     rid = int(parts[2])
                     if parts[3] == "toggle":
                         db.execute("UPDATE runs SET enabled = 1 - enabled WHERE id=?", (rid,))
                     elif parts[3] == "delete":
                         db.execute("DELETE FROM runs WHERE id=?", (rid,))
+                    elif parts[3] == "adjust":
+                        # Add a correction (meters, east/north) to one station or to all of them.
+                        ddx = min(max(_num(qs.get("dx", ["0"])[0]), -5000.0), 5000.0)
+                        ddy = min(max(_num(qs.get("dy", ["0"])[0]), -5000.0), 5000.0)
+                        if qs.get("all", ["0"])[0] == "1":
+                            db.execute("UPDATE runs SET dx = dx + ?, dy = dy + ?", (ddx, ddy))
+                        else:
+                            db.execute("UPDATE runs SET dx = dx + ?, dy = dy + ? WHERE id=?", (ddx, ddy, rid))
                     else:
                         return self._send(404, {"error": "not found"})
                     db.commit()

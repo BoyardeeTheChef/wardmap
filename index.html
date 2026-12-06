@@ -7,9 +7,9 @@
 <link rel="stylesheet" href="/vendor/maplibre-gl.css">
 <style>
 :root{--bg:#fafaf8;--panel:#fff;--text:#1f1f1c;--muted:#6b6a63;--line:#dcdad2;--grid:#ebe9e2;
---good:#0F6E56;--fair:#854F0B;--far:#534AB7;--seen:#8a8982;--station:#185FA5;--sel:#C0392B}
+--good:#0F6E56;--fair:#854F0B;--far:#534AB7;--seen:#8a8982;--station:#185FA5;--sel:#C0392B;--risk:#D4380D}
 @media (prefers-color-scheme:dark){:root{--bg:#1b1b19;--panel:#262624;--text:#ecebe6;--muted:#a3a299;--line:#3a3a36;--grid:#2c2c29;
---good:#3fc79c;--fair:#EF9F27;--far:#9d97ee;--seen:#77766f;--station:#85B7EB;--sel:#F09595}}
+--good:#3fc79c;--fair:#EF9F27;--far:#9d97ee;--seen:#77766f;--station:#85B7EB;--sel:#F09595;--risk:#FF7A59}}
 *{box-sizing:border-box}
 body{margin:0;font:14px/1.45 system-ui,sans-serif;background:var(--bg);color:var(--text);height:100vh;display:grid;grid-template-columns:360px 1fr}
 aside{background:var(--panel);border-right:1px solid var(--line);overflow-y:auto;padding:14px 16px;display:flex;flex-direction:column;gap:14px}
@@ -29,7 +29,7 @@ input[type=text],input[type=number],select{background:var(--bg);border:1px solid
 .devs .t{flex:1;min-width:0}.devs .t b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
 .devs .t span{color:var(--muted);font-size:12px}
 .badge{font-size:11px;border-radius:10px;padding:1px 8px;border:1px solid currentColor;white-space:nowrap}
-.good{color:var(--good)}.fair{color:var(--fair)}.far{color:var(--far)}.seen{color:var(--seen)}
+.risk{color:var(--risk)}.good{color:var(--good)}.fair{color:var(--fair)}.far{color:var(--far)}.seen{color:var(--seen)}
 #detail{font-size:12px;border:1px solid var(--line);border-radius:8px;padding:8px 10px;display:none;white-space:pre-line}
 #msg{font-size:12px;color:var(--muted);white-space:pre-line}
 main{position:relative;min-width:0;overflow:hidden}
@@ -40,7 +40,11 @@ canvas{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:gra
 #attrib{position:absolute;right:6px;bottom:4px;z-index:2;display:none;font-size:11px;background:rgba(255,255,255,.8);color:#333;padding:1px 6px;border-radius:4px}
 #attrib a{color:#333}
 #empty{position:absolute;inset:0;display:none;align-items:center;justify-content:center;color:var(--muted);text-align:center;pointer-events:none;z-index:2}
-.filters label{margin-right:10px;white-space:nowrap}
+.filters label,.layers label{margin-right:10px;white-space:nowrap}
+.layers{display:flex;flex-wrap:wrap;gap:2px 0}.layers label{display:inline-flex;gap:4px;align-items:center;width:48%;margin:0}
+#alignbar{position:absolute;left:50%;bottom:34px;transform:translateX(-50%);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 12px;font-size:13px;z-index:4;display:none;max-width:90%;text-align:center}
+#alignbar .row{justify-content:center;margin-top:6px}
+.aligning canvas{cursor:crosshair}
 @media (max-width:800px){body{grid-template-columns:1fr;grid-template-rows:55vh 1fr;height:auto}main{height:55vh;order:-1}}
 </style>
 </head>
@@ -57,7 +61,29 @@ canvas{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:gra
   <div>
     <h2>Map</h2>
     <label><input id="showmap" type="checkbox" disabled> Show offline map</label>
+    <div class="row" style="margin-top:4px">
+      <label><input id="showlabels" type="checkbox" checked disabled> Street names and house numbers</label>
+    </div>
+    <div class="row" style="margin-top:4px">
+      <label>Style <select id="mapstyle" disabled><option value="light">Light</option><option value="grayscale">Grayscale</option><option value="dark">Dark</option></select></label>
+    </div>
     <div id="mapnote" class="sub"></div>
+    <div class="row" style="margin-top:6px">
+      <button id="align" disabled title="Fix a station that lands in the wrong spot on the map">Align to map…</button>
+      <button id="resetalign" style="display:none">Reset alignment</button>
+    </div>
+    <div id="alignnote" class="sub"></div>
+  </div>
+
+  <div>
+    <h2>Show on map</h2>
+    <div class="layers">
+      <label><input type="checkbox" data-l="stn" checked> Stations</label>
+      <label><input type="checkbox" data-l="wifi" checked> WiFi devices</label>
+      <label><input type="checkbox" data-l="ble" checked> Bluetooth</label>
+      <label><input type="checkbox" data-l="circ" checked> Accuracy circles</label>
+      <label><input type="checkbox" data-l="iso"> Only the selected device</label>
+    </div>
   </div>
 
   <div>
@@ -87,7 +113,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:gra
     </div>
     <div class="row" style="margin:6px 0">
       <input id="q" type="text" placeholder="Search name or MAC" style="flex:1">
-      <select id="ty"><option value="">All</option><option value="WIFI">WiFi</option><option value="BLE">BLE</option></select>
+      <select id="sec" title="Security of WiFi networks"><option value="">Any security</option><option value="risk">Open or weak</option><option value="open">Open only</option></select>
     </div>
     <div id="detail"></div>
     <div class="devs" id="devs"></div>
@@ -100,6 +126,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:gra
   <canvas id="map"></canvas>
   <div id="attrib"></div>
   <div id="tip"></div>
+  <div id="alignbar"></div>
   <div id="legend">
     <div><span class="good">&#9679;</span> good: near the dot, inside the circle</div>
     <div><span class="fair">&#9675;</span> fair: rough (select it to see the area)</div>
@@ -115,6 +142,8 @@ canvas{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:gra
 const $ = s => document.querySelector(s);
 const cv = $('#map'), ctx = cv.getContext('2d');
 let S = null, sel = null, hover = null;
+const L = {stn: true, wifi: true, ble: true, circ: true, iso: false};  // layer switches
+let alignMode = null;  // null, or {step: 1|2|3, run, to}
 const view = {cx: 0, cy: 0, s: 4};
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
@@ -125,7 +154,7 @@ async function load(fit) {
   const r = await fetch('/api/state?' + qs());
   S = await r.json();
   $('#exp').href = '/api/estimates.csv?' + qs();
-  renderRuns(); renderDevs();
+  renderRuns(); renderDevs(); updateAlignUI();
   if (fit) fitView();
   draw();
 }
@@ -137,7 +166,7 @@ function renderRuns() {
     const row = el('div');
     const cb = el('input'); cb.type = 'checkbox'; cb.checked = r.enabled;
     cb.onchange = async () => { await fetch('/api/run/' + r.id + '/toggle', {method: 'POST'}); load(false); };
-    const nm = el('span', 'S' + (i + 1) + '  ' + r.name, 'nm'); nm.title = r.name + ' (' + r.rows + ' rows, spread ' + r.spread_m + ' m)';
+    const nm = el('span', 'S' + (i + 1) + '  ' + r.name, 'nm'); nm.title = r.name + ' (' + r.rows + ' rows, spread ' + r.spread_m + ' m' + (r.adj_m ? ', moved ' + r.adj_m + ' m by alignment' : '') + ')';
     const sp = el('span', r.rows + ' rows', 'sub');
     const del = el('button', 'Remove');
     del.onclick = async () => { if (confirm('Remove ' + r.name + '?')) { await fetch('/api/run/' + r.id + '/delete', {method: 'POST'}); sel = null; load(false); } };
@@ -153,8 +182,10 @@ function renderRuns() {
 
 function visible() {
   const on = new Set([...document.querySelectorAll('.filters input:checked')].map(i => i.dataset.c));
-  const q = $('#q').value.trim().toLowerCase(), ty = $('#ty').value;
-  return S.devices.filter(d => on.has(d.cls) && (!ty || d.type === ty) &&
+  const q = $('#q').value.trim().toLowerCase(), sec = $('#sec').value;
+  return S.devices.filter(d => on.has(d.cls) && (d.type === 'BLE' ? L.ble : L.wifi) &&
+    (!L.iso || !sel || d.mac + d.type === sel) &&
+    (!sec || (sec === 'open' ? d.risk === 'open' : !!d.risk)) &&
     (!q || d.mac.toLowerCase().includes(q) || d.ssid.toLowerCase().includes(q)));
 }
 
@@ -165,7 +196,8 @@ function renderDevs() {
     const row = el('div', null, 'd' + (sel === d.mac + d.type ? ' sel' : ''));
     const t = el('div', null, 't');
     t.append(el('b', label(d)), el('span', d.mac + ' · ' + d.band + ' · ' + d.peak + ' dBm · ' + d.k + ' stn'));
-    row.append(t, el('span', d.cls, 'badge ' + d.cls));
+    if (d.risk) row.append(t, el('span', d.risk, 'badge risk'), el('span', d.cls, 'badge ' + d.cls));
+    else row.append(t, el('span', d.cls, 'badge ' + d.cls));
     row.onclick = () => { select(d, true); };
     box.appendChild(row);
   });
@@ -179,8 +211,11 @@ function select(d, center) {
   if (!d) { box.style.display = 'none'; renderDevs(); draw(); return; }
   const say = {good: 'Probably within about ' + d.r + ' m of the dot.', fair: 'Rough: within about ' + d.r + ' m of the dot, which can be wider than your whole station area.',
     far: 'Too faint for a spot. Look in the highlighted direction.', seen: 'Heard at fewer than 3 stations, so shown at its loudest station.'}[d.cls];
+  const secLine = d.type === 'BLE' ? '' : 'Security: ' + (d.auth || 'not recorded') + '\n' +
+    (d.risk === 'open' ? 'WARNING: no password. Anyone in range can join this network.\n' :
+     d.risk === 'weak' ? 'WARNING: weak security (WEP or old WPA). Easy to break into.\n' : '');
   box.textContent = label(d) + '\n' + d.mac + ' · ' + (d.type === 'BLE' ? 'Bluetooth' : 'WiFi ' + d.band + ' GHz') + '\n' +
-    d.lat + ', ' + d.lon + '\n' + 'Loudest ' + d.peak + ' dBm at ' + d.k + ' station(s)\n' + say;
+    secLine + d.lat + ', ' + d.lon + '\n' + 'Loudest ' + d.peak + ' dBm at ' + d.k + ' station(s)\n' + say;
   box.style.display = 'block';
   if (center) { view.cx = d.x; view.cy = d.y; }
   renderDevs(); draw();
@@ -212,6 +247,20 @@ const M_PER_DEG = 111320, MAX_SCALE = 60;  // 60 px per meter is as deep as the 
 let mapInfo = null, mapOn = false, mapObj = null;
 const loadScript = src => new Promise((ok, bad) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => bad(new Error('could not load ' + src)); document.head.appendChild(s); });
 
+const pref = (k, d) => { try { return localStorage.getItem('wardmap.' + k) || d; } catch (e) { return d; } };
+const setPref = (k, v) => { try { localStorage.setItem('wardmap.' + k, v); } catch (e) {} };
+
+// Protomaps style from the bundled library. Labels (street names, house numbers, places) read
+// glyphs from /fonts on this computer. Icon-only layers and shops/POIs are left out to keep it clean.
+function mapStyle() {
+  const flavor = $('#mapstyle').value, labels = $('#showlabels').checked;
+  const skip = new Set(['roads_shields', 'roads_oneway', 'pois']);
+  const layers = basemaps.layers('protomaps', basemaps.namedFlavor(flavor), {lang: 'en'}).filter(l => !skip.has(l.id))
+    .map(l => l.type === 'symbol' ? {...l, layout: {...l.layout, visibility: labels ? 'visible' : 'none'}} : l);
+  return {version: 8, glyphs: location.origin + '/fonts/{fontstack}/{range}.pbf',
+    sources: {protomaps: {type: 'vector', url: 'pmtiles://' + location.origin + '/map.pmtiles'}}, layers};
+}
+
 async function buildMap() {
   const mod = await import('/vendor/maplibre-gl.mjs');
   const ml = mod.default || mod;
@@ -219,15 +268,15 @@ async function buildMap() {
   await loadScript('/vendor/basemaps.js');
   const proto = new pmtiles.Protocol();
   ml.addProtocol('pmtiles', proto.tile);
-  const dark = window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches;
-  // No label layers: labels need font files, which would mean more things to ship offline.
-  const layers = basemaps.layers('protomaps', basemaps.namedFlavor(dark ? 'dark' : 'light')).filter(l => l.type !== 'symbol');
   mapObj = new ml.Map({
     container: 'basemap', interactive: false, attributionControl: false, fadeDuration: 0, renderWorldCopies: false,
-    style: {version: 8, sources: {protomaps: {type: 'vector', url: 'pmtiles://' + location.origin + '/map.pmtiles'}}, layers},
-    center: [0, 0], zoom: 1
+    style: mapStyle(), center: [0, 0], zoom: 1
   });
-  mapObj.on('error', e => { const m = e && e.error && e.error.message; if (m) $('#mapnote').textContent = 'Map problem: ' + m; });
+  // The label styles name icons (shields, arrows) we do not ship; give them a blank pixel instead of a warning.
+  const blank = id => { if (!mapObj.hasImage(id)) mapObj.addImage(id, {width: 1, height: 1, data: new Uint8Array(4)}); };
+  mapObj.on('styleimagemissing', e => blank(e.id));
+  mapObj.on('style.load', () => ['townspot', 'capital'].forEach(blank));
+  mapObj.on('error', e => { const m = e && e.error && e.error.message; if (m && !/glyph|image/i.test(m)) $('#mapnote').textContent = 'Map problem: ' + m; });
   mapObj.on('render', () => { if (mapOn) $('#basemap').dataset.rendered = '1'; });
   await Promise.race([new Promise(ok => mapObj.once('load', ok)), new Promise(ok => setTimeout(ok, 8000))]);
 }
@@ -244,7 +293,7 @@ function syncMap() {
 async function setMap(on) {
   try { localStorage.setItem('wardmap.showmap', on ? '1' : '0'); } catch (e) {}
   const base = $('#basemap'), attr = $('#attrib');
-  if (!on) { mapOn = false; base.style.display = 'none'; attr.style.display = 'none'; draw(); return; }
+  if (!on) { mapOn = false; base.style.display = 'none'; attr.style.display = 'none'; cancelAlign(); updateAlignUI(); draw(); return; }
   try {
     base.style.display = 'block';
     if (!mapObj) await buildMap();
@@ -252,7 +301,7 @@ async function setMap(on) {
     attr.replaceChildren();
     const a = el('a', mapInfo.attribution); a.href = 'https://www.openstreetmap.org/copyright'; a.target = '_blank'; a.rel = 'noopener';
     attr.appendChild(a); attr.style.display = 'block';
-    mapObj.resize(); draw();
+    mapObj.resize(); updateAlignUI(); draw();
   } catch (err) {
     mapOn = false; base.style.display = 'none'; $('#showmap').checked = false;
     $('#mapnote').textContent = 'Map failed to load: ' + err.message;
@@ -263,7 +312,7 @@ async function initMapInfo() {
   try { mapInfo = await (await fetch('/api/map-info')).json(); } catch (e) { mapInfo = null; }
   const cb = $('#showmap'), note = $('#mapnote');
   if (mapInfo && mapInfo.pmtiles && mapInfo.libs) {
-    cb.disabled = false;
+    cb.disabled = false; $('#showlabels').disabled = false; $('#mapstyle').disabled = false;
     note.textContent = 'Map file found (' + (mapInfo.bytes / 1048576).toFixed(1) + ' MB). Read from this computer only.';
     let want = false; try { want = localStorage.getItem('wardmap.showmap') === '1'; } catch (e) {}
     if (want) { cb.checked = true; setMap(true); }
@@ -308,7 +357,7 @@ function draw() {
   // circles first so dots sit on top
   list.forEach(d => {
     const [sx, sy] = toScr(d.x, d.y, W, H), c = css('--' + d.cls), picked = sel === d.mac + d.type;
-    if (d.cls === 'good' || (d.cls === 'fair' && picked)) {
+    if ((d.cls === 'good' && (L.circ || picked)) || (d.cls === 'fair' && picked)) {
       ctx.beginPath(); ctx.arc(sx, sy, d.r * view.s, 0, 7);
       if (d.cls === 'good') { ctx.globalAlpha = picked ? 0.2 : 0.09; ctx.fillStyle = c; ctx.fill(); }
       ctx.globalAlpha = picked ? 1 : 0.35; ctx.strokeStyle = c; ctx.lineWidth = 1; if (d.cls === 'fair') ctx.setLineDash([5, 4]); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1;
@@ -324,15 +373,26 @@ function draw() {
     if (d.cls === 'seen') { ctx.fillStyle = c; ctx.globalAlpha = 0.7; marker(sx, sy, ble, 2.5); ctx.fill(); ctx.globalAlpha = 1; }
     else if (d.cls === 'far') { ctx.strokeStyle = c; ctx.lineWidth = 1.5; ctx.globalAlpha = 0.8; marker(sx, sy, ble, 4); ctx.stroke(); ctx.globalAlpha = 1; }
     else { ctx.fillStyle = c; marker(sx, sy, ble, picked ? 6 : 4.5); ctx.fill(); if (mapOn) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.stroke(); } if (d.cls === 'fair') { ctx.fillStyle = css('--panel'); marker(sx, sy, ble, 2); ctx.fill(); } }
-    if (picked) { ctx.strokeStyle = css('--sel'); ctx.lineWidth = 2; marker(sx, sy, ble, 9); ctx.stroke(); }
+    if (d.risk) { ctx.strokeStyle = css('--risk'); ctx.lineWidth = 2; ctx.setLineDash([3, 2]); marker(sx, sy, ble, 8); ctx.stroke(); ctx.setLineDash([]); }
+    if (picked) { ctx.strokeStyle = css('--sel'); ctx.lineWidth = 2; marker(sx, sy, ble, 11); ctx.stroke(); }
   });
-  S.runs.forEach((r, i) => {
+  if (L.stn || alignMode) S.runs.forEach((r, i) => {
     const [sx, sy] = toScr(r.x, r.y, W, H);
     ctx.globalAlpha = r.enabled ? 1 : 0.35; ctx.fillStyle = css('--station'); ctx.fillRect(sx - 5, sy - 5, 10, 10);
     ctx.font = '600 12px system-ui'; ctx.textAlign = 'left';
     if (mapOn) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.strokeRect(sx - 5, sy - 5, 10, 10); ctx.save(); ctx.lineWidth = 3.5; ctx.strokeStyle = 'rgba(255,255,255,.9)'; ctx.strokeText('S' + (i + 1), sx + 8, sy + 4); ctx.restore(); }
     ctx.fillText('S' + (i + 1), sx + 8, sy + 4); ctx.globalAlpha = 1;
   });
+  if (alignMode && alignMode.run) {
+    const r = alignMode.run, [sx, sy] = toScr(r.x, r.y, W, H);
+    ctx.strokeStyle = css('--sel'); ctx.lineWidth = 2; ctx.strokeRect(sx - 9, sy - 9, 18, 18);
+    if (alignMode.to) {
+      const [tx, ty] = toScr(alignMode.to.x, alignMode.to.y, W, H);
+      ctx.setLineDash([5, 4]); ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(tx, ty); ctx.stroke(); ctx.setLineDash([]);
+      ctx.lineWidth = 3; ctx.strokeStyle = '#fff'; ctx.beginPath(); ctx.moveTo(tx - 9, ty); ctx.lineTo(tx + 9, ty); ctx.moveTo(tx, ty - 9); ctx.lineTo(tx, ty + 9); ctx.stroke();
+      ctx.lineWidth = 1.5; ctx.strokeStyle = css('--sel'); ctx.beginPath(); ctx.moveTo(tx - 9, ty); ctx.lineTo(tx + 9, ty); ctx.moveTo(tx, ty - 9); ctx.lineTo(tx, ty + 9); ctx.stroke();
+    }
+  }
   if (sel) { const d = S.devices.find(x => x.mac + x.type === sel); if (d && list.includes(d)) { const [sx, sy] = toScr(d.x, d.y, W, H); ctx.fillStyle = css('--text'); ctx.font = '600 12px system-ui'; ctx.textAlign = 'left'; ctx.fillText(label(d), sx + 12, sy - 10); } }
 }
 
@@ -345,13 +405,20 @@ function nearest(mx, my) {
 
 let drag = null, moved = false;
 cv.onmousedown = e => { drag = {x: e.clientX, y: e.clientY, cx: view.cx, cy: view.cy}; moved = false; cv.classList.add('drag'); };
-window.onmouseup = e => { if (drag && !moved) { const r = cv.getBoundingClientRect(); const d = nearest(e.clientX - r.left, e.clientY - r.top); select(d || null, false); } drag = null; cv.classList.remove('drag'); };
+window.onmouseup = e => {
+  if (drag && !moved) {
+    const r = cv.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+    if (alignMode) alignClick(mx, my);
+    else select(nearest(mx, my) || null, false);
+  }
+  drag = null; cv.classList.remove('drag');
+};
 window.onmousemove = e => {
   const r = cv.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
   if (drag) { if (Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y) > 3) moved = true; view.cx = drag.cx - (e.clientX - drag.x) / view.s; view.cy = drag.cy + (e.clientY - drag.y) / view.s; draw(); return; }
   if (mx < 0 || my < 0 || mx > r.width || my > r.height || !S) return;
   const d = nearest(mx, my), tip = $('#tip');
-  if (d) { tip.textContent = label(d) + '\n' + d.mac + '\n' + d.cls + ' · ' + d.peak + ' dBm · ' + d.k + ' stn'; tip.style.display = 'block'; tip.style.left = Math.min(mx + 14, r.width - 190) + 'px'; tip.style.top = (my + 14) + 'px'; }
+  if (d) { tip.textContent = label(d) + '\n' + d.mac + '\n' + d.cls + ' · ' + d.peak + ' dBm · ' + d.k + ' stn' + (d.type === 'WIFI' && d.auth ? '\n' + d.auth + (d.risk ? '  (' + d.risk + ')' : '') : ''); tip.style.display = 'block'; tip.style.left = Math.min(mx + 14, r.width - 190) + 'px'; tip.style.top = (my + 14) + 'px'; }
   else tip.style.display = 'none';
 };
 cv.onwheel = e => {
@@ -362,6 +429,71 @@ cv.onwheel = e => {
   view.cx = wx - (mx - r.width / 2) / view.s; view.cy = wy + (my - r.height / 2) / view.s; draw();
 };
 window.onresize = () => { if (mapObj && mapOn) mapObj.resize(); draw(); };
+
+// ---------- align to map: tell the page where a station really was
+const toWorld = (mx, my) => { const r = cv.getBoundingClientRect(); return {x: view.cx + (mx - r.width / 2) / view.s, y: view.cy - (my - r.height / 2) / view.s}; };
+
+function cancelAlign() { alignMode = null; document.body.classList.remove('aligning'); $('#alignbar').style.display = 'none'; draw(); }
+
+function updateAlignUI() {
+  $('#align').disabled = !(mapOn && S && S.runs.length);
+  const moved = S ? S.runs.filter(r => r.adj_m > 0) : [];
+  $('#resetalign').style.display = moved.length ? '' : 'none';
+  $('#alignnote').textContent = moved.length ? moved.length + ' station(s) shifted by alignment (up to ' + Math.max(...moved.map(r => r.adj_m)) + ' m).' : '';
+}
+
+function alignBar() {
+  const bar = $('#alignbar'); bar.replaceChildren();
+  if (!alignMode) { bar.style.display = 'none'; return; }
+  const txt = el('div'), btns = el('div', null, 'row'), cancel = el('button', 'Cancel'); cancel.onclick = cancelAlign;
+  const m = alignMode, nm = m.run ? 'S' + (S.runs.indexOf(S.runs.find(r => r.id === m.run.id)) + 1) : '';
+  if (m.step === 1) txt.textContent = 'Click the blue square of a station whose real position you know.';
+  else if (m.step === 2) txt.textContent = 'Now click where ' + nm + ' really was on the map.';
+  else {
+    const dx = m.to.x - m.run.x, dy = m.to.y - m.run.y, dist = Math.hypot(dx, dy);
+    const dir = ['east', 'north-east', 'north', 'north-west', 'west', 'south-west', 'south', 'south-east'][Math.round(Math.atan2(dy, dx) / (Math.PI / 4) + 8) % 8];
+    txt.textContent = nm + ' will move ' + dist.toFixed(1) + ' m ' + dir + '. Click again to change the spot.';
+    const all = el('button', 'Shift all stations'), one = el('button', 'Just ' + nm);
+    all.title = 'Use this when the whole set sits off the map by the same amount (typical GPS bias).';
+    one.title = 'Use this when only this station was off. Devices are re-estimated from the corrected position.';
+    all.onclick = () => applyAlign(true); one.onclick = () => applyAlign(false);
+    btns.append(all, one);
+  }
+  btns.append(cancel); bar.append(txt, btns); bar.style.display = 'block';
+}
+
+function startAlign() { alignMode = {step: 1}; document.body.classList.add('aligning'); alignBar(); draw(); }
+
+function alignClick(mx, my) {
+  const [W, H] = [cv.getBoundingClientRect().width, cv.getBoundingClientRect().height];
+  if (alignMode.step === 1) {
+    let best = null, bd = 20 * 20;
+    S.runs.forEach(r => { const [sx, sy] = toScr(r.x, r.y, W, H), dd = (sx - mx) ** 2 + (sy - my) ** 2; if (dd < bd) { bd = dd; best = r; } });
+    if (!best) { $('#alignbar').firstChild.textContent = 'No station there. Click right on a blue square.'; return; }
+    alignMode = {step: 2, run: best};
+  } else alignMode = {step: 3, run: alignMode.run, to: toWorld(mx, my)};
+  if (alignMode.step === 2) alignMode.to = null;
+  alignBar(); draw();
+}
+
+async function applyAlign(all) {
+  const m = alignMode; if (!m || !m.to) return;
+  const dx = m.to.x - m.run.x, dy = m.to.y - m.run.y;
+  await fetch('/api/run/' + m.run.id + '/adjust?dx=' + dx.toFixed(3) + '&dy=' + dy.toFixed(3) + '&all=' + (all ? 1 : 0), {method: 'POST'});
+  cancelAlign(); await load(false);
+}
+
+// ---------- layer switches (remembered between visits)
+function initLayers() {
+  let saved = {}; try { saved = JSON.parse(pref('layers', '{}')) || {}; } catch (e) {}
+  document.querySelectorAll('.layers input').forEach(i => {
+    const k = i.dataset.l; if (k in saved) L[k] = !!saved[k];
+    i.checked = L[k];
+    i.onchange = () => { L[k] = i.checked; setPref('layers', JSON.stringify(L)); renderDevs(); draw(); };
+  });
+  $('#showlabels').checked = pref('labels', '1') === '1';
+  $('#mapstyle').value = pref('mapstyle', 'light');
+}
 
 // ---------- upload and controls
 async function upload(files) {
@@ -385,9 +517,14 @@ drop.addEventListener('drop', e => upload([...e.dataTransfer.files]));
 ['mode', 'good', 'fair'].forEach(id => $('#' + id).onchange = () => load(false));
 document.querySelectorAll('.filters input').forEach(i => i.onchange = () => { renderDevs(); draw(); });
 $('#q').oninput = () => { renderDevs(); draw(); };
-$('#ty').onchange = () => { renderDevs(); draw(); };
+$('#sec').onchange = () => { renderDevs(); draw(); };
+$('#align').onclick = startAlign;
+$('#resetalign').onclick = async () => { if (confirm('Put all stations back where their GPS says they were?')) { await fetch('/api/adjust/reset', {method: 'POST'}); await load(false); } };
+const restyle = () => { setPref('labels', $('#showlabels').checked ? '1' : '0'); setPref('mapstyle', $('#mapstyle').value); if (mapObj) mapObj.setStyle(mapStyle()); };
+$('#showlabels').onchange = restyle; $('#mapstyle').onchange = restyle;
 $('#fit').onclick = () => { fitView(); draw(); };
 $('#showmap').onchange = e => setMap(e.target.checked);
+initLayers();
 load(true).then(initMapInfo);
 </script>
 </body>

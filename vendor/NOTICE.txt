@@ -17,5 +17,10 @@ with no internet connection:
 The BSD-3-Clause text in LICENSE-maplibre-gl.txt applies to all three, with the
 copyright holder named above.
 
+  Noto Sans glyph files     fonts/  (label fonts; SIL Open Font License 1.1, see fonts/OFL.txt)
+                            Copyright 2022 The Noto Project Authors
+                            Glyphs built by Protomaps: https://github.com/protomaps/basemaps-assets
+                            Only the Latin ranges are included.
+
 Map data in map.pmtiles (if you add one) is (c) OpenStreetMap contributors,
 licensed under the ODbL: https://www.openstreetmap.org/copyright
